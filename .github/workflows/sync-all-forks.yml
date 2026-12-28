@@ -1,0 +1,51 @@
+name: Sync all forks
+
+on:
+  schedule:
+    - cron: '0 3 * * *'   # UTC 03:00 = 北京时间 11:00
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-all-forks
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Sync every fork with its upstream
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          OWNER: Adamcssy19
+        run: |
+          set -uo pipefail
+          forks=$(mktemp)
+          if ! gh api --paginate "user/repos?affiliation=owner&per_page=100" \
+            --jq '.[] | select(.fork == true) | [.name, .default_branch, .parent.full_name] | @tsv' > "$forks"; then
+            echo "Failed to list repositories."
+            exit 1
+          fi
+          if [ ! -s "$forks" ]; then
+            echo "No fork repositories found, nothing to sync."
+            exit 0
+          fi
+          fail=0
+          total=0
+          while IFS=$'\t' read -r name branch upstream; do
+            [ -z "$name" ] && continue
+            total=$((total + 1))
+            echo "==== $OWNER/$name <- $upstream ($branch) ===="
+            out=$(gh api --method POST "repos/$OWNER/$name/merge-upstream" -f "branch=$branch" 2>&1)
+            rc=$?
+            echo "$out"
+            if [ $rc -ne 0 ]; then
+              echo "::warning title=Sync failed::$name: $out"
+              fail=1
+            fi
+          done < "$forks"
+          echo "Processed $total fork repositories."
+          exit $fail
