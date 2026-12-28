@@ -1,4 +1,4 @@
-# ry-qd-sync
+# fork-sync
 
 私有同步仓库：每天用 GitHub Actions 自动把 **所有 fork 仓库** 与各自上游同步。
 
