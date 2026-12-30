@@ -20,13 +20,15 @@ jobs:
       - name: Sync every fork with its upstream
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
-          OWNER: Adamcssy19
+          OWNER: ${{ github.repository_owner }}
+          SELF_REPO: ${{ github.event.repository.name }}
+          EXCLUDE_REPOS: ${{ vars.EXCLUDE_REPOS }}
           RESULTS_FILE: ${{ runner.temp }}/sync-results.jsonl
         run: |
           set -uo pipefail
           forks=$(mktemp)
           if ! gh api --paginate "user/repos?affiliation=owner&per_page=100" \
-            --jq '.[] | select(.fork == true) | [.name, .default_branch, ((.parent.owner.login // "") + "/" + (.parent.name // "")), (.parent.full_name // "")] | @tsv' > "$forks"; then
+            --jq '.[] | select(.fork == true) | [.name, .default_branch] | @tsv' > "$forks"; then
             echo "Failed to list repositories."
             exit 1
           fi
@@ -35,27 +37,40 @@ jobs:
             echo "No fork repositories found, nothing to sync."
             exit 0
           fi
+          self_lc=$(printf '%s' "$SELF_REPO" | tr '[:upper:]' '[:lower:]')
+          exclude_lc=",$(printf '%s' "${EXCLUDE_REPOS// /}" | tr '[:upper:]' '[:lower:]'),"
           fail=0
           total=0
-          while IFS=$'\t' read -r name branch upstream upfull; do
+          while IFS=$'\t' read -r name branch; do
             [ -z "$name" ] && continue
+            name_lc=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+            if [ "$name_lc" = "$self_lc" ]; then
+              echo "Skip $OWNER/$name (this repository itself)."
+              continue
+            fi
+            case "$exclude_lc" in
+              *",$name_lc,"*)
+                echo "Skip $OWNER/$name (listed in EXCLUDE_REPOS)."
+                continue
+                ;;
+            esac
             total=$((total + 1))
-            echo "==== $OWNER/$name <- ${upstream:-$upfull} ($branch) ===="
+            echo "==== $OWNER/$name ($branch) ===="
             out=$(gh api --method POST "repos/$OWNER/$name/merge-upstream" -f "branch=$branch" 2>&1)
             rc=$?
             echo "$out"
             if [ $rc -ne 0 ]; then
               echo "::warning title=Sync failed::$name: $out"
               fail=1
-              jq -cn --arg name "$name" --arg branch "$branch" --arg upstream "${upfull:-$upstream}" --arg status "failed" --arg message "$out" \
-                '{name:$name,branch:$branch,upstream:$upstream,base_branch:"",status:$status,message:$message}' >> "$RESULTS_FILE"
+              jq -cn --arg name "$name" --arg branch "$branch" --arg status "failed" --arg message "$out" \
+                '{name:$name,branch:$branch,base_branch:"",status:$status,message:$message}' >> "$RESULTS_FILE"
               continue
             fi
             mtype=$(printf '%s' "$out" | jq -r '.merge_type // "unknown"' 2>/dev/null || echo "unknown")
             msg=$(printf '%s' "$out" | jq -r '.message // ""' 2>/dev/null || echo "")
             bbase=$(printf '%s' "$out" | jq -r '.base_branch // ""' 2>/dev/null || echo "")
-            jq -cn --arg name "$name" --arg branch "$branch" --arg upstream "${upfull:-$upstream}" --arg base "$bbase" --arg status "$mtype" --arg message "$msg" \
-              '{name:$name,branch:$branch,upstream:$upstream,base_branch:$base,status:$status,message:$message}' >> "$RESULTS_FILE"
+            jq -cn --arg name "$name" --arg branch "$branch" --arg base "$bbase" --arg status "$mtype" --arg message "$msg" \
+              '{name:$name,branch:$branch,base_branch:$base,status:$status,message:$message}' >> "$RESULTS_FILE"
           done < "$forks"
           echo "Processed $total fork repositories."
           exit $fail
@@ -71,6 +86,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_NAME: ${{ secrets.SMTP_NAME }}
           SMTP_SSL: ${{ secrets.SMTP_SSL }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
         run: |
           python3 - <<'PY'
           import json, os, smtplib, sys
@@ -96,9 +112,16 @@ jobs:
           updated = [r for r in results if r.get("status") in ("fast-forward", "merge")]
           failed = [r for r in results if r.get("status") in ("failed", "unknown")]
           event = env("EVENT_NAME")
-          # 定时任务只在真有更新或失败时发邮件，已是最新就不打扰；手动触发总是发一封结果邮件。
+          # 定时任务只在真有更新或失败时发邮件，已是最新时不打扰；手动触发总是发一封结果邮件。
           if event != "workflow_dispatch" and not updated and not failed:
               print("All forks are up to date; no email sent.", flush=True)
+              sys.exit(0)
+
+          mail = env("SMTP_EMAIL")
+          pwd = env("SMTP_PASSWORD")
+          server = env("SMTP_SERVER")
+          if not (mail and pwd and server):
+              print("SMTP secrets not configured; skipping email.", flush=True)
               sys.exit(0)
 
           now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
@@ -115,10 +138,9 @@ jobs:
           if updated:
               lines.append(f"【已更新】{len(updated)} 个")
               for r in updated:
-                  up = (r.get("upstream") or "").strip("/ ")
-                  if not up:
-                      up = r.get("base_branch") or "未知"
-                  lines.append(f"  • {r.get('name')}（分支 {r.get('branch')}，上游 {up}）")
+                  up = (r.get("base_branch") or "").strip()
+                  suffix = f"，上游 {up}" if up else ""
+                  lines.append(f"  • {r.get('name')}（分支 {r.get('branch')}{suffix}）")
                   lines.append(f"      {r.get('message', '')}")
               lines.append("")
           if failed:
@@ -139,27 +161,25 @@ jobs:
           lines.append(f"运行详情：{env('RUN_URL')}")
 
           body = "\n".join(lines)
-          mail = env("SMTP_EMAIL")
-          pwd = env("SMTP_PASSWORD")
-          server = env("SMTP_SERVER")
-          if not (mail and pwd and server):
-              print("SMTP 配置不完整，跳过邮件。", flush=True)
-              sys.exit(0)
           ssl_on = env("SMTP_SSL", "true").lower() in ("1", "true", "yes", "on")
           port = 465 if ssl_on else 587
           sender_name = env("SMTP_NAME", "Fork 同步")
+          recipients = [x.strip() for x in (env("SMTP_TO") or mail).split(",") if x.strip()]
           msg = MIMEText(body, "plain", "utf-8")
           msg["Subject"] = title
           msg["From"] = formataddr((sender_name, mail))
-          msg["To"] = mail
+          msg["To"] = ", ".join(recipients)
           msg["Date"] = formatdate(localtime=True)
           try:
               if ssl_on:
                   s = smtplib.SMTP_SSL(server, port, timeout=20)
               else:
                   s = smtplib.SMTP(server, port, timeout=20)
+                  s.ehlo()
+                  s.starttls()
+                  s.ehlo()
               s.login(mail, pwd)
-              s.sendmail(mail, [mail], msg.as_string())
+              s.sendmail(mail, recipients, msg.as_string())
               s.quit()
               print("邮件已发送：" + title, flush=True)
           except Exception as e:
