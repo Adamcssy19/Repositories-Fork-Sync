@@ -14,6 +14,18 @@
 
 每次运行自动发现 fork，当前包括：`ablesciSign`、`RY-QD`、`wxread`；以后新 fork 的仓库也会自动纳入。
 
+
+## 邮件通知
+
+同步步骤结束后会发送一封结果邮件：
+
+- 某个 fork 实际有更新（`fast-forward` / `merge`）时发送，列出更新了哪些仓库
+- 任一 fork 同步失败时发送，列出失败仓库与错误信息
+- 所有 fork 都已是最新时，定时运行不发信，避免打扰
+- 手动触发（Run workflow）时总是发一封汇总邮件，方便验证邮件通道
+
+邮件使用仓库 Secret 中已配置的 SMTP_*（SMTP_SERVER、SMTP_EMAIL、SMTP_PASSWORD、SMTP_NAME、SMTP_SSL），与 RY-QD 使用同一套配置。
+
 ## 依赖
 
 - 仓库 Secret：`SYNC_TOKEN`，一个对目标 fork 仓库有写权限的 GitHub PAT（classic `repo` + `workflow` scope）
