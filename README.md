@@ -70,7 +70,7 @@
 | `SMTP_EMAIL` | 是 | 发件邮箱；未设置 `SMTP_TO` 时也是默认收件人 |
 | `SMTP_PASSWORD` | 是 | SMTP 授权码（**不是**邮箱登录密码） |
 | `SMTP_SSL` | 否 | 默认 `true`，用 465 端口 SSL；`false` 则用 587 端口 STARTTLS |
-| `SMTP_NAME` | 否 | 发件人显示名，默认「Fork 同步」 |
+| `SMTP_FROM_NAME` | 否 | 发件人显示名，默认「Fork 同步」；与其它项目的 `SMTP_NAME` 互不影响 |
 | `SMTP_TO` | 否 | 收件人，多个用英文逗号分隔；默认发给 `SMTP_EMAIL` |
 
 发送规则：

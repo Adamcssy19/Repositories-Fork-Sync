@@ -84,7 +84,7 @@ jobs:
           SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_NAME: ${{ secrets.SMTP_NAME }}
+          SMTP_FROM_NAME: ${{ secrets.SMTP_FROM_NAME }}
           SMTP_SSL: ${{ secrets.SMTP_SSL }}
           SMTP_TO: ${{ secrets.SMTP_TO }}
         run: |
@@ -163,7 +163,7 @@ jobs:
           body = "\n".join(lines)
           ssl_on = env("SMTP_SSL", "true").lower() in ("1", "true", "yes", "on")
           port = 465 if ssl_on else 587
-          sender_name = env("SMTP_NAME", "Fork 同步")
+          sender_name = env("SMTP_FROM_NAME", "Fork 同步")
           recipients = [x.strip() for x in (env("SMTP_TO") or mail).split(",") if x.strip()]
           msg = MIMEText(body, "plain", "utf-8")
           msg["Subject"] = title
